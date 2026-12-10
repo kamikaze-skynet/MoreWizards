@@ -21,6 +21,7 @@ internal static class NativePatcher
         public string Assembly;
         public string Class;
         public string Nested;     // compiler-generated nested type (async state machines), or null
+        public string PreviousNested;
         public string Method;
         public int ArgCount;      // -1 = any
         public byte[] Signature;
@@ -44,9 +45,12 @@ internal static class NativePatcher
         new Site { Description = "Steam lobby size (CreateLobbyAsync(4))",
             Assembly = "Networking.Steam.dll", Class = "SteamLobbyService", Nested = "<InitializeAsHost>d__3",
             Method = "MoveNext", ArgCount = 0, Signature = Hex("B9 04 00 00 00 E8"), ImmOffset = 1, ImmSize = 4, ScanLength = 0x500 },
+        // The update renumbered the EOS host state machine from d__24 to d__27. A later update
+        // moved the same "mov [rsp+disp], 4" from [rsp+0x68] to [rsp+0x50].
         new Site { Description = "EOS lobby size (host)",
-            Assembly = "Networking.EOS.dll", Class = "EOSLobbyService", Nested = "<InitializeAsHost>d__24",
-            Method = "MoveNext", ArgCount = 0, Signature = Hex("48 C7 44 24 68 04 00 00 00"), ImmOffset = 5, ImmSize = 4, ScanLength = 0xA00 },
+            Assembly = "Networking.EOS.dll", Class = "EOSLobbyService", Nested = "<InitializeAsHost>d__27",
+            PreviousNested = "<InitializeAsHost>d__24",
+            Method = "MoveNext", ArgCount = 0, Signature = Hex("48 C7 44 24 50 04 00 00 00"), ImmOffset = 5, ImmSize = 4, ScanLength = 0xA00 },
         new Site { Description = "EOS lobby size (CreateLobbyOptions)",
             Assembly = "Networking.EOS.dll", Class = "EOSLobbyService", Nested = null,
             Method = "CreateLobbyOptions", ArgCount = 0, Signature = Hex("48 C7 43 08 04 00 00 00"), ImmOffset = 4, ImmSize = 4, ScanLength = 0x180 },
@@ -61,8 +65,10 @@ internal static class NativePatcher
         new Site { Description = "Matchmaking: lobby has places left",
             Assembly = "Runtime.dll", Class = "LobbyFiller", Nested = null,
             Method = "LobbyHasPlacesLeft", ArgCount = 0, Signature = Hex("83 F8 04 0F 9C C0"), ImmOffset = 2, ImmSize = 1, ScanLength = 0xA0 },
+        // The update renumbered TryToFillSquad's state machine from d__5 to d__7 and kept the same cmp eax, 4.
         new Site { Description = "Matchmaking: squad filling",
-            Assembly = "Runtime.dll", Class = "LobbyFiller", Nested = "<TryToFillSquad>d__5",
+            Assembly = "Runtime.dll", Class = "LobbyFiller", Nested = "<TryToFillSquad>d__7",
+            PreviousNested = "<TryToFillSquad>d__5",
             Method = "MoveNext", ArgCount = 0, Signature = Hex("83 F8 04 0F 8D"), ImmOffset = 2, ImmSize = 1, ScanLength = 0xC00 },
 
         // --- Host-side connection approval ("server full" checks) ---
@@ -110,20 +116,22 @@ internal static class NativePatcher
             Signature = Hex("0F 2F C8 76 08 0F 28 C8 EB 03"), ImmOffset = 3, Patch = Hex("EB"), ScanLength = 0x3B0 },
     };
 
-    // Shop time limit. StoreSecondsLimit (30f) is a C# const, compiled as "mov dword [reg+0x190], 0x41F00000" (30.0f)
-    // into the store's countdown field in three places. The signature stops before the float, so it can be re-patched
+    // Shop time limit. StoreSecondsLimit (30f) is a C# const, compiled as "mov dword [reg+0x198], 0x41F00000" (30.0f)
+    // into the store's countdown field in three places. The update moved that field from 0x190 to 0x198 and
+    // renumbered the selection loop from d__82 to d__86. The signature stops before the float, so it can be re-patched
     // (e.g. when a client adopts the host's value).
     private static readonly List<Site> ShopTimerSites = new()
     {
         new Site { Description = "Shop time limit (SetChoosingPlayersRpc)",
             Assembly = "Runtime.dll", Class = "StoreManager", Method = "SetChoosingPlayersRpc", ArgCount = 1,
-            Signature = Hex("C7 87 90 01 00 00"), ImmOffset = 6, ScanLength = 0x450 },
+            Signature = Hex("C7 87 98 01 00 00"), ImmOffset = 6, ScanLength = 0x450 },
         new Site { Description = "Shop time limit (StartCountdown)",
             Assembly = "Runtime.dll", Class = "StoreManager", Method = "StartCountdown", ArgCount = 0,
-            Signature = Hex("C7 81 90 01 00 00"), ImmOffset = 6, ScanLength = 0x50 },
+            Signature = Hex("C7 81 98 01 00 00"), ImmOffset = 6, ScanLength = 0x50 },
         new Site { Description = "Shop time limit (selection loop)",
-            Assembly = "Runtime.dll", Class = "StoreManager", Nested = "<HandleMultiplayerStoreSelection>d__82", Method = "MoveNext", ArgCount = 0,
-            Signature = Hex("C7 87 90 01 00 00"), ImmOffset = 6, ScanLength = 0x150 },
+            Assembly = "Runtime.dll", Class = "StoreManager", Nested = "<HandleMultiplayerStoreSelection>d__86",
+            PreviousNested = "<HandleMultiplayerStoreSelection>d__82", Method = "MoveNext", ArgCount = 0,
+            Signature = Hex("C7 87 98 01 00 00"), ImmOffset = 6, ScanLength = 0x150 },
     };
 
     private static float appliedShopSeconds = 30f;
@@ -199,7 +207,9 @@ internal static class NativePatcher
         if (klass == IntPtr.Zero) throw new Exception($"class {s.Class} not found");
         if (s.Nested != null)
         {
-            klass = IL2CPP.GetIl2CppNestedType(klass, s.Nested);
+            klass = s.PreviousNested == null
+                ? IL2CPP.GetIl2CppNestedType(klass, s.Nested)
+                : FindNestedType(klass, s.Nested, s.PreviousNested);
             if (klass == IntPtr.Zero) throw new Exception($"nested type {s.Nested} not found");
         }
         IntPtr method = IL2CPP.il2cpp_class_get_method_from_name(klass, s.Method, s.ArgCount);
@@ -208,6 +218,20 @@ internal static class NativePatcher
         IntPtr code = Marshal.ReadIntPtr(method);
         if (code == IntPtr.Zero) throw new Exception("method has no native code");
         return code;
+    }
+
+    private static IntPtr FindNestedType(IntPtr klass, string name, string previousName)
+    {
+        // Either name is valid here, so avoid the error that GetIl2CppNestedType logs for an absent name.
+        IntPtr iterator = IntPtr.Zero;
+        IntPtr nested;
+        while ((nested = IL2CPP.il2cpp_class_get_nested_types(klass, ref iterator)) != IntPtr.Zero)
+        {
+            string nestedName = IL2CPP.il2cpp_class_get_name_(nested);
+            if (nestedName == name || nestedName == previousName)
+                return nested;
+        }
+        return IntPtr.Zero;
     }
 
     private static bool Apply(Site s, int maxPlayers)

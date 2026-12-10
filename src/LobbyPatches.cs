@@ -227,10 +227,13 @@ internal static class LobbyPatches
     // ---------- Herding objective ----------
     // Has a lookup table "targets for N players" for N = 1..4 and throws if N isn't in it.
     // Extend the table by continuing its trend, so 5+ players get more targets (harder).
+    // The update removed Awake. Initialize and EvaluateHerdTargetCount both walk the table
+    // and throw ArgumentOutOfRangeException when the player count is missing, so grow it first.
 
-    [HarmonyPatch(typeof(HerdingObjectiveManager), nameof(HerdingObjectiveManager.Awake))]
+    [HarmonyPatch(typeof(HerdingObjectiveManager), nameof(HerdingObjectiveManager.Initialize))]
+    [HarmonyPatch(typeof(HerdingObjectiveManager), nameof(HerdingObjectiveManager.EvaluateHerdTargetCount))]
     [HarmonyPrefix]
-    private static void Herding_Awake(HerdingObjectiveManager __instance)
+    private static void Herding_GrowTable(HerdingObjectiveManager __instance)
     {
         try
         {

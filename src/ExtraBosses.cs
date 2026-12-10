@@ -14,8 +14,8 @@ namespace MoreWizards;
 /// off = copies of the main boss), placed alternately right and left of the normal spawn.
 ///
 /// How the game ends a run: EndBossObjective.SpawnBoss hooks two handlers on the boss it spawns:
-///   - health depleted   -> GameplayEndManager.FlagRunAsSuccessful   (closure ...DisplayClass27_0 "Boolean_DamageInfo")
-///   - despawn started   -> HandleObjectiveEndedRpc + victory sequence (closure ...DisplayClass27_0 "PDM_0")
+///   - health depleted   -> GameplayEndManager.FlagRunAsSuccessful   (closure ...DisplayClass26_0 "Boolean_DamageInfo")
+///   - despawn started   -> HandleObjectiveEndedRpc + victory sequence (closure ...DisplayClass26_0 "PDM_0")
 /// While any extra boss lives, those handlers are held back when the original boss dies, the boss health bar moves
 /// to the next living boss, and the held handlers run once the last boss is dead and gone. Host-only.
 /// </summary>
@@ -34,7 +34,7 @@ internal static class ExtraBosses
 
     private static readonly List<Extra> extras = new();
     private static EndBossObjective objective;
-    private static EndBossObjective.__c__DisplayClass27_0 heldClosure;
+    private static EndBossObjective.__c__DisplayClass26_0 heldClosure;
     private static bool heldDepleted, heldDespawn, releasing, firstBossDown;
     private static Extra barOn;
     private static float allDeadSince = -1f, nextTick;
@@ -187,10 +187,13 @@ internal static class ExtraBosses
     }
 
     // ---------- Hold the original boss's victory handlers while extras live ----------
+    // The update renumbered SpawnBoss's closure from DisplayClass27_0 to DisplayClass26_0.
+    // OnHealthDepleted still calls GameplayEndManager.FlagRunAsSuccessful, and OnDespawnStarted
+    // still reaches HandleObjectiveEndedRpc through EndObjective(true).
 
-    [HarmonyPatch(typeof(EndBossObjective.__c__DisplayClass27_0), nameof(EndBossObjective.__c__DisplayClass27_0.Method_Internal_Void_Boolean_DamageInfo_PDM_0))]
+    [HarmonyPatch(typeof(EndBossObjective.__c__DisplayClass26_0), nameof(EndBossObjective.__c__DisplayClass26_0.Method_Internal_Void_Boolean_DamageInfo_PDM_0))]
     [HarmonyPrefix]
-    private static bool BossHealthDepleted_Prefix(EndBossObjective.__c__DisplayClass27_0 __instance)
+    private static bool BossHealthDepleted_Prefix(EndBossObjective.__c__DisplayClass26_0 __instance)
     {
         if (releasing || !Active || AllExtrasDead) return true;
         heldClosure = __instance;
@@ -201,9 +204,9 @@ internal static class ExtraBosses
         return false;
     }
 
-    [HarmonyPatch(typeof(EndBossObjective.__c__DisplayClass27_0), nameof(EndBossObjective.__c__DisplayClass27_0.Method_Internal_Void_PDM_0))]
+    [HarmonyPatch(typeof(EndBossObjective.__c__DisplayClass26_0), nameof(EndBossObjective.__c__DisplayClass26_0.Method_Internal_Void_PDM_0))]
     [HarmonyPrefix]
-    private static bool BossDespawnStarted_Prefix(EndBossObjective.__c__DisplayClass27_0 __instance)
+    private static bool BossDespawnStarted_Prefix(EndBossObjective.__c__DisplayClass26_0 __instance)
     {
         if (releasing || !Active || AllExtrasDead) return true;
         heldClosure = __instance;
